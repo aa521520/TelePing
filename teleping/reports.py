@@ -8,7 +8,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-_THRESHOLDS = (0, 1, 3, 7, 14, 15)
+_DOMAIN_THRESHOLDS = (0, 1, 3, 7, 14, 15)
+_CERTIFICATE_THRESHOLDS = (0, 1)
 _BEIJING = timezone(timedelta(hours=8))
 
 
@@ -61,7 +62,8 @@ def _expiry_details(site: dict, expiry: dict, now: float) -> list[dict]:
             continue
         if days is None:
             continue
-        threshold = next((limit for limit in _THRESHOLDS if days <= limit), None)
+        limits = _CERTIFICATE_THRESHOLDS if kind == "certificate" else _DOMAIN_THRESHOLDS
+        threshold = next((limit for limit in limits if days <= limit), None)
         known[key] = threshold is not None
         if threshold is not None:
             details.append({"kind": kind, "days": days})
