@@ -28,19 +28,36 @@ def finish(state, results, targets=None):
 
 def test_expiry_is_grouped_by_kind_and_sorted_with_one_original_target_per_group():
     results = [
-        measured("http://b.test/", certs=[cert(5), cert(2)], domain={"status": "ok", "days": 10}),
-        measured("http://a.test/", certs=[cert(2)], domain={"status": "ok", "days": 2}),
+        measured("http://b.test/", certs=[cert(5), cert(1)], domain={"status": "ok", "days": 10}),
+        measured("http://a.test/", certs=[cert(1)], domain={"status": "ok", "days": 2}),
         measured("http://c.test/", certs=[cert(-3, status="expired")]),
         measured("http://outside.test/", certs=[cert(16)]),
     ]
     state = {}
     messages = finish(state, results)
-    assert messages[1] == "到期提醒（HTTPS 证书）：\nc.test 已过期3天\na.test 剩2天\nb.test 剩2天"
+    assert messages[1] == "到期提醒（HTTPS 证书）：\nc.test 已过期3天\na.test 剩1天\nb.test 剩1天"
     assert messages[2] == "到期提醒（域名）：\na.test 剩2天\nb.test 剩10天"
     assert len(messages) == 3
     assert "40001" not in "\n".join(messages) and "提醒阈值" not in "\n".join(messages)
     assert state["last_summary"]["expiry_warnings"] == 3
     assert finish(state, results)[1:] == messages[1:]
+
+
+def test_certificate_one_day_threshold_replaces_old_state_and_repeats_until_renewal():
+    target = "https://a.test/"
+    host = "redirect.example.test:40001"
+    state = {"site_states": {target: {
+        "expiry_thresholds": {f"certificate:{host}": 14},
+        "expiry_known": {f"certificate:{host}": True},
+    }}}
+    for days in (15, 13, 2, 1, 1, 0, -1, 365, 1):
+        results = [measured(target, certs=[cert(days)], domain={"status": "ok", "days": 15})]
+        for _ in range(2):
+            messages = finish(state, results)
+            certificate_messages = [m for m in messages if m.startswith("到期提醒（HTTPS 证书）：")]
+            assert bool(certificate_messages) == (days <= 1)
+            assert "到期提醒（域名）：\na.test 剩15天" in messages
+        assert state["site_states"][target]["expiry_known"][f"certificate:{host}"] == (days <= 1)
 
 
 def test_expired_unknown_date_remains_explicit_without_invented_days():
@@ -85,14 +102,14 @@ def test_unconfirmed_stays_separate_and_does_not_recover_a_previous_failure():
 
 def test_labels_preserve_entry_ports_paths_and_disambiguate_http_from_https():
     targets = ["http://same.test/", "https://same.test/", "https://same.test:8443/path?q=1"]
-    messages = finish({}, [measured(t, certs=[cert(3)]) for t in targets])
+    messages = finish({}, [measured(t, certs=[cert(1)]) for t in targets])
     assert messages[1].splitlines()[1:] == [
-        "http://same.test/ 剩3天", "https://same.test/ 剩3天", "same.test:8443/path?q=1 剩3天",
+        "http://same.test/ 剩1天", "https://same.test/ 剩1天", "same.test:8443/path?q=1 剩1天",
     ]
 
 
 def test_many_targets_paginate_on_lines_repeat_heading_and_keep_numeric_order():
-    results = [measured(f"http://long-domain-{i:03d}.example.test/", certs=[cert(i % 15)]) for i in range(300)]
+    results = [measured(f"http://long-domain-{i:03d}.example.test/", certs=[cert(i % 2)]) for i in range(300)]
     messages = finish({}, list(reversed(results)))
     pages = messages[1:]
     assert len(pages) > 1
@@ -103,7 +120,7 @@ def test_many_targets_paginate_on_lines_repeat_heading_and_keep_numeric_order():
         rows.extend(page.splitlines()[1:])
     assert len(rows) == 300 and len(set(rows)) == 300
     assert all(" 剩" in row for row in rows)
-    assert [int(row.rsplit("剩", 1)[1][:-1]) for row in rows] == sorted(i % 15 for i in range(300))
+    assert [int(row.rsplit("剩", 1)[1][:-1]) for row in rows] == sorted(i % 2 for i in range(300))
 
 
 def test_formatting_keeps_results_unchanged_and_emits_no_console_output(capsys):
